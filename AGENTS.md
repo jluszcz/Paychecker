@@ -14,25 +14,17 @@ cargo run --bin pc -- --db /tmp/scratch.db --today 2026-01-16
 
 ## Design
 
-Paychecker borrows its stack and conventions from the sibling project MisterManager (Rust,
-ratatui, rusqlite). What the two share lives in `jluszcz_finance_utils` (`../finance-utils`):
-money, config paths and sections, the report's minified atomic write, the S3 backup, the TUI's
-event loop, status line and text editing, and opening, migrating and snapshotting the database.
-`db::migration` holds only this app's schema, seed and arms.
+Paychecker shares its stack and conventions with the sibling project MisterManager. Anything the
+two have in common belongs in `jluszcz_finance_utils` (`../finance-utils`), not in either app —
+look there before adding plumbing here.
 
-`src/report/` writes the Sheet as an HTML page on quit (see README). The page is read
-offline on a phone, so it loads nothing: its only script is the inline one in the shared shell
-(`report::html::app_page`), which switches the year tabs, and the panels are plain tables, though
-without it only the opening year's panel shows. The file is renamed onto its name,
-never written to it. `html::page` stays readable, because its tests assert against it;
-`jluszcz_finance_utils::report::write` minifies on the way to the disk. `serde` is named only in
-`src/config.rs`.
+The HTML report is read offline on a phone, so it loads nothing external. Its only script is the
+shared shell's inline one; keep it that way. `html::page` stays unminified because its tests assert
+against it — the shared writer minifies on the way to disk.
 
-Backups go through `jluszcz_finance_utils::backup` (its AGENTS.md holds the invariants). `lib.rs`'s `BACKUP`
-names the app, and `db::snapshot` is the snapshot, which keeps `rusqlite` in `src/db/`. What stays
-here: `paychecker.tf`'s IAM policy must allow `PutObject` only with `If-None-Match` present, and the
-policy's `<bucket arn>/*` must match the crate's un-prefixed keys. The scheduled check runs only on
-the default database, and never after `pc backup`.
+Backup invariants live in `finance-utils`' AGENTS.md. What stays here: `paychecker.tf`'s IAM policy
+must allow `PutObject` only with `If-None-Match` present, and its `<bucket arn>/*` must match the
+crate's un-prefixed keys.
 
 ## No real data in the repository
 
@@ -44,6 +36,7 @@ fixture copied from a real paystub leaks even when it is only a test input.
 ## Conventions
 
 - `Cents(i64)` is the only money type. Parse and display go through `money`.
+- `serde` stays in `src/config.rs`.
 - `calc` is pure: it takes fields and paychecks as plain values and knows nothing about SQLite or
   ratatui.
 - Keys: the same action uses the same key on every screen that offers it, `Ctrl`+letter is always

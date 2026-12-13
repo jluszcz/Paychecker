@@ -92,7 +92,7 @@ profile must carry static access keys; SSO and `credential_process` profiles wil
 
 The bucket is `paychecker-<account id>-<region>-an`, composed rather than chosen so its name says
 nothing to anyone without the profile. Public access is blocked, and objects stay in Standard and
-expire at 365 days. The `paychecker` profile can only `PutObject`, and only as a conditional write
+expire at 548 days (18 months). The `paychecker` profile can only `PutObject`, and only as a conditional write
 that refuses to replace an existing object: it cannot read, overwrite, delete, or list backups.
 
 `pc backup --status` prints the last upload and the next due date; `pc backup --force` uploads

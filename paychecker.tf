@@ -115,21 +115,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "backup" {
 }
 
 /**************************************
-* Backup IAM User
+* Backup Role (IAM Roles Anywhere)
 **************************************/
 
-resource "aws_iam_user" "paychecker" {
-  name = "paychecker"
-}
-
-resource "aws_iam_access_key" "paychecker" {
-  user = aws_iam_user.paychecker.name
-}
-
 data "aws_iam_policy_document" "paychecker" {
-  # PutObject and nothing else. The key is long-lived and unattended, so the
-  # policy is what bounds it: a stolen key can add objects, but cannot read,
-  # overwrite, or delete a backup, or list the bucket. Restores run under the owner's own
+  # PutObject and nothing else. Uploads run unattended, so the policy is what
+  # bounds a stolen session: it can add objects, but cannot read, overwrite, or
+  # delete a backup, or list the bucket. Restores run under the owner's own
   # identity.
   #
   # The whole bucket rather than a prefix: it holds nothing but backups, and a
@@ -151,19 +143,9 @@ data "aws_iam_policy_document" "paychecker" {
   }
 }
 
-resource "aws_iam_user_policy" "paychecker" {
-  name   = "paychecker"
-  user   = aws_iam_user.paychecker.name
-  policy = data.aws_iam_policy_document.paychecker.json
-}
-
-/**************************************
-* Backup Role (IAM Roles Anywhere)
-**************************************/
-
 # Assumed through IAM Roles Anywhere with the Mac's keychain certificate
 # (dotfiles' roles-anywhere-cert), so the upload gets one-hour credentials and
-# nothing long-lived exists to steal. Same policy as the user above.
+# nothing long-lived exists to steal.
 
 data "aws_ssm_parameter" "trust_anchor_arn" {
   # Published by the AmazonWebServices repo.
@@ -219,14 +201,4 @@ output "backup_profile_arn" {
 # What goes in config.toml's `bucket`.
 output "backup_bucket" {
   value = aws_s3_bucket.backup.bucket
-}
-
-output "paychecker_access_key_id" {
-  value = aws_iam_access_key.paychecker.id
-}
-
-# Otherwise reachable only by reading raw state.
-output "paychecker_access_key_secret" {
-  value     = aws_iam_access_key.paychecker.secret
-  sensitive = true
 }

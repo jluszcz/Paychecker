@@ -71,24 +71,25 @@ Off until a config file switches it on:
 # ~/.config/paychecker/config.toml
 [backup]
 bucket        = "..."          # required
-profile       = "paychecker"   # default; a profile in ~/.aws/credentials
+profile       = "paychecker"   # default; a profile in ~/.aws/config
 interval_days = 7              # default
 ```
 
 A backup is `paychecks-<timestamp>.db.zst`, a zstd-compressed copy of the database, at the root of a bucket that holds nothing else.
 
-One-time setup: `terraform apply` creates the bucket, the IAM user and its access key, and its
-outputs feed the `paychecker` profile and the config file:
+One-time setup: `terraform apply` creates the bucket, the `paychecker.backup` role, and a Roles Anywhere profile for it. The
+`paychecker` AWS profile (dotfiles' `~/.aws/config`) exchanges the `CN=finance-backup` certificate in the login
+keychain (dotfiles' `roles-anywhere-cert`) for one-hour credentials for that role, so no static key exists:
 
-```bash
-aws configure set aws_access_key_id "$(terraform output -raw paychecker_access_key_id)" --profile paychecker
-aws configure set aws_secret_access_key "$(terraform output -raw paychecker_access_key_secret)" --profile paychecker
-aws configure set region us-east-2 --profile paychecker
-terraform output -raw backup_bucket   # goes in config.toml's `bucket`
+```ini
+[profile paychecker]
+region = us-east-2
+credential_process = aws_signing_helper credential-process --cert-selector Key=x509Subject,Value=CN=finance-backup --trust-anchor-arn <from /roles-anywhere/trust-anchor-arn> --profile-arn <terraform output -raw backup_profile_arn> --role-arn <terraform output -raw backup_role_arn>
 ```
 
-The region line is required: it is read from the profile, and without it every upload fails. The
-profile must carry static access keys; SSO and `credential_process` profiles will not authenticate.
+`terraform output -raw backup_bucket` goes in config.toml's `bucket`.
+
+The region line is required: it is read from the profile, and without it every upload fails.
 
 The bucket is `paychecker-<account id>-<region>-an`, composed rather than chosen so its name says
 nothing to anyone without the profile. Public access is blocked, and objects stay in Standard and

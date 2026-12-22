@@ -22,9 +22,8 @@ The HTML report is read offline on a phone, so it loads nothing external. Its on
 shared shell's inline one; keep it that way. `html::page` stays unminified because its tests assert
 against it — the shared writer minifies on the way to disk.
 
-Backup invariants live in `finance-utils`' AGENTS.md. What stays here: `paychecker.tf`'s IAM policy
-must allow `PutObject` only with `If-None-Match` present, and its `<bucket arn>/*` must match the
-crate's un-prefixed keys.
+Backup invariants live in `finance-utils`' AGENTS.md, and the bucket and upload identity in its
+`terraform/backup` module, pinned by tag.
 
 ## No real data in the repository
 

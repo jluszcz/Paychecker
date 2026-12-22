@@ -62,7 +62,7 @@ pub struct Paycheck {
 }
 
 pub struct Db {
-    conn: Connection,
+    conn: sqlite::Exclusive,
 }
 
 impl Db {
@@ -98,16 +98,17 @@ pub fn default_path() -> Result<PathBuf> {
 }
 
 /// Open (creating if needed) the database at `path`, creating its parent
-/// directory if missing, and bring it up to this build's schema.
+/// directory if missing, and bring it up to this build's schema. Refused while
+/// another instance has it open.
 pub fn open(path: &Path) -> Result<Db> {
     Ok(Db {
-        conn: sqlite::open(path, &migration::SCHEMA)?,
+        conn: sqlite::Exclusive::open(path, &migration::SCHEMA, "Paychecker")?,
     })
 }
 
 pub fn open_in_memory() -> Result<Db> {
     Ok(Db {
-        conn: sqlite::open_in_memory(&migration::SCHEMA)?,
+        conn: sqlite::Exclusive::open_in_memory(&migration::SCHEMA)?,
     })
 }
 
@@ -164,6 +165,16 @@ mod tests {
             assert_eq!(kind.as_str().parse::<Kind>().unwrap(), kind);
         }
         assert!("bonus".parse::<Kind>().is_err());
+    }
+
+    #[test]
+    fn a_second_open_of_a_database_already_open_is_refused() {
+        let dir = scratch_dir("lock_held");
+        let path = dir.join("paychecks.db");
+        let _first = open(&path).unwrap();
+        let err = open(&path).err().expect("opened a database already open");
+        assert!(format!("{err:#}").contains("is already open"), "{err:#}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

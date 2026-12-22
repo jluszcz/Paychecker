@@ -1,7 +1,7 @@
 //! The modal forms: a paycheck's date and amounts, and a field's name and kind.
 
 use super::centered;
-use super::text::{TextBuffer, edit_key, is_bare};
+use super::text::{TextBuffer, is_bare};
 use crate::calc::{self, Totals};
 use crate::db::{Field, FieldId, Kind, Paycheck, PaycheckId};
 use crate::money::Cents;
@@ -10,7 +10,9 @@ use chrono::NaiveDate;
 use jluszcz_finance_utils::tui::date::Step;
 pub(super) use jluszcz_finance_utils::tui::date::iso;
 pub(super) use jluszcz_finance_utils::tui::date::parse as parse_date;
-use jluszcz_finance_utils::tui::{date, step_index};
+pub(super) use jluszcz_finance_utils::tui::form::Outcome;
+use jluszcz_finance_utils::tui::form::{date_key, normalize_date, text_key};
+use jluszcz_finance_utils::tui::step_index;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -24,13 +26,6 @@ fn parse_amount(raw: &str) -> Result<Cents> {
         return Ok(Cents::ZERO);
     }
     Ok(raw.parse::<Cents>()?)
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Continue,
-    Submit,
-    Cancel,
 }
 
 pub(super) struct AmountInput {
@@ -106,7 +101,7 @@ impl PaycheckForm {
         match key.code {
             KeyCode::Esc => return Outcome::Cancel,
             KeyCode::Enter => {
-                self.normalize_date();
+                normalize_date(&mut self.date, self.today);
                 return Outcome::Submit;
             }
             KeyCode::Tab => {
@@ -120,21 +115,9 @@ impl PaycheckForm {
             _ => {}
         }
         if self.focus == 0 {
-            match Step::from_key(key) {
-                Some(step) => self.step(step),
-                None => {
-                    edit_key(&mut self.date, key);
-                }
-            }
+            date_key(&mut self.date, key, self.today);
         } else {
-            let text = &mut self.amounts[self.focus - 1].text;
-            match key.code {
-                KeyCode::Left if is_bare(key) => text.step(-1),
-                KeyCode::Right if is_bare(key) => text.step(1),
-                _ => {
-                    edit_key(text, key);
-                }
-            }
+            text_key(&mut self.amounts[self.focus - 1].text, key);
         }
         Outcome::Continue
     }
@@ -163,24 +146,11 @@ impl PaycheckForm {
         Ok((date, amounts))
     }
 
-    fn step(&mut self, step: Step) {
-        if let Some(next) = date::stepped(self.date.value(), self.today, step) {
-            self.date.set(next);
-        }
-    }
-
     fn move_focus(&mut self, by: isize) {
         if self.focus == 0 {
-            self.normalize_date();
+            normalize_date(&mut self.date, self.today);
         }
         self.focus = step_index(self.focus, self.amounts.len() + 1, by);
-    }
-
-    /// Show the date in ISO form once it parses; leave text that does not.
-    fn normalize_date(&mut self) {
-        if let Some(text) = date::normalized(self.date.value(), self.today) {
-            self.date.set(text);
-        }
     }
 }
 
@@ -230,13 +200,9 @@ impl FieldForm {
             _ => {}
         }
         match self.focus {
-            FieldFocus::Name => match key.code {
-                KeyCode::Left if is_bare(key) => self.name.step(-1),
-                KeyCode::Right if is_bare(key) => self.name.step(1),
-                _ => {
-                    edit_key(&mut self.name, key);
-                }
-            },
+            FieldFocus::Name => {
+                text_key(&mut self.name, key);
+            }
             FieldFocus::Kind => {
                 if matches!(key.code, KeyCode::Left | KeyCode::Right) && is_bare(key) {
                     self.kind = self.kind.other();

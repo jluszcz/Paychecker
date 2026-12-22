@@ -4,6 +4,7 @@
 pub(super) use jluszcz_finance_utils::tui::help::Entry;
 use jluszcz_finance_utils::tui::help::footer_items;
 pub(super) use jluszcz_finance_utils::tui::help::render_panel as render;
+pub(super) use jluszcz_finance_utils::tui::help::{closes, opens};
 
 /// `Some(word)` puts the key in the footer; `None` keeps it in the panel only.
 const fn entry(key: &'static str, word: Option<&'static str>, detail: &'static str) -> Entry {

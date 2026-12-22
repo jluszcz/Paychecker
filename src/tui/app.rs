@@ -9,11 +9,11 @@ use crate::calc;
 use crate::db::{Db, Field, FieldId, Paycheck, PaycheckId};
 use anyhow::Result;
 use chrono::{Datelike, NaiveDate};
+use jluszcz_finance_utils::tui::is_yes;
 use jluszcz_finance_utils::tui::status::StatusLine;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Color, Style};
 use ratatui::widgets::{Block, Paragraph};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -81,12 +81,12 @@ impl App {
 
     fn dispatch(&mut self, key: KeyEvent) -> Result<()> {
         if self.help {
-            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?') | KeyCode::F(1)) {
+            if help::closes(key) {
                 self.help = false;
             }
             return Ok(());
         }
-        if key.code == KeyCode::F(1) || (key.code == KeyCode::Char('?') && is_bare(key)) {
+        if help::opens(key) {
             self.help = true;
             return Ok(());
         }
@@ -329,11 +329,9 @@ impl App {
     }
 
     fn footer(&self) -> Paragraph<'static> {
-        match self.status.message() {
-            Some(s) if s.error => Paragraph::new(s.text.clone()).style(Style::new().fg(Color::Red)),
-            Some(s) => Paragraph::new(s.text.clone()),
-            None => Paragraph::new(help::footer(&self.footer_tables())),
-        }
+        self.status
+            .paragraph()
+            .unwrap_or_else(|| Paragraph::new(help::footer(&self.footer_tables())))
     }
 
     fn footer_tables(&self) -> Vec<&'static [Entry]> {
@@ -410,10 +408,6 @@ impl jluszcz_finance_utils::tui::app::App for App {
         }
         frame.render_widget(self.footer(), footer);
     }
-}
-
-fn is_yes(key: KeyEvent) -> bool {
-    key.code == KeyCode::Char('y') && is_bare(key)
 }
 
 #[cfg(test)]

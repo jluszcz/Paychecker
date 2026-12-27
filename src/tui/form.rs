@@ -1,7 +1,7 @@
 //! The modal forms: a paycheck's date and amounts, and a field's name and kind.
 
-use super::centered;
 use super::text::{TextBuffer, is_bare};
+use super::{centered, signed};
 use crate::calc::{self, Totals};
 use crate::db::{Field, FieldId, Kind, Paycheck, PaycheckId};
 use crate::money::Cents;
@@ -214,15 +214,17 @@ impl FieldForm {
 }
 
 /// The live line under the amounts: `—` while any amount fails to parse.
-pub(super) fn net_line(totals: Option<Totals>) -> String {
-    match totals {
-        Some(t) => format!(
-            "Net {}  {}",
-            t.net,
-            calc::show(calc::percent(t.net, t.income))
-        ),
-        None => "Net —".to_string(),
-    }
+pub(super) fn net_line(totals: Option<Totals>) -> Line<'static> {
+    let Some(t) = totals else {
+        return Line::from("Net —");
+    };
+    let share = calc::percent(t.net, t.income);
+    Line::from(vec![
+        "Net ".into(),
+        signed(t.net.to_string(), t.net < Cents::ZERO),
+        "  ".into(),
+        signed(calc::show(share), share.is_some_and(|p| p.0 < 0)),
+    ])
 }
 
 /// The date and amounts scroll inside the popup when they do not all fit, so
@@ -259,7 +261,7 @@ pub(super) fn render_paycheck(frame: &mut Frame, area: Rect, form: &PaycheckForm
         })
         .collect();
     lines.push(Line::default());
-    lines.push(Line::from(net_line(form.totals())));
+    lines.push(net_line(form.totals()));
     frame.render_widget(Clear, popup);
     frame.render_widget(
         Paragraph::new(lines).block(Block::bordered().title(title)),

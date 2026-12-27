@@ -80,7 +80,7 @@ impl Db {
         )?;
         ensure!(
             !used,
-            "{name} is used by a paycheck; archive it with x instead"
+            "{name} is used by a paycheck; archive it with c instead"
         );
         Ok(())
     }

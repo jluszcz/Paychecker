@@ -3,10 +3,7 @@
 
 pub(super) use jluszcz_finance_utils::tui::help::Entry;
 pub(super) use jluszcz_finance_utils::tui::help::render_panel as render;
-pub(super) use jluszcz_finance_utils::tui::help::{closes, footer_items, opens};
-
-/// What separates one footer item from the next.
-pub(super) const SEPARATOR: &str = " · ";
+pub(super) use jluszcz_finance_utils::tui::help::{closes, footer, opens};
 
 /// `Some(word)` puts the key in the footer; `None` keeps it in the panel only.
 const fn entry(key: &'static str, word: Option<&'static str>, detail: &'static str) -> Entry {
@@ -108,10 +105,6 @@ pub(super) const HELP: &[Entry] = &[entry(
     Some("close"),
     "Close this panel (? and F1 too)",
 )];
-
-pub(super) fn footer(tables: &[&[Entry]]) -> String {
-    footer_items(tables).join(SEPARATOR)
-}
 
 #[cfg(test)]
 mod tests {

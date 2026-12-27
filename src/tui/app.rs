@@ -10,13 +10,11 @@ use crate::calc;
 use crate::db::{Db, FieldId, Paycheck, PaycheckId};
 use anyhow::Result;
 use chrono::{Datelike, NaiveDate};
-use jluszcz_finance_utils::tui::is_yes;
 use jluszcz_finance_utils::tui::status::StatusLine;
+use jluszcz_finance_utils::tui::{chrome, is_yes};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::layout::{Constraint, Layout};
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph, Tabs};
+use ratatui::widgets::{Block, Paragraph};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
@@ -406,17 +404,12 @@ impl jluszcz_finance_utils::tui::app::App for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let [tab_area, body, footer] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(0),
-            Constraint::Length(1),
-        ])
-        .areas(frame.area());
-        frame.render_widget(
-            Tabs::new(Screen::ALL.map(Screen::tab_label))
-                .select(self.screen as usize)
-                .divider("│"),
+        let [tab_area, body, footer] = chrome::layout(frame.area());
+        chrome::render_tabs(
+            frame,
             tab_area,
+            Screen::ALL.map(Screen::tab_label),
+            self.screen as usize,
         );
         let block = Block::bordered().title(self.title());
         let inner = block.inner(body);
@@ -439,18 +432,7 @@ impl jluszcz_finance_utils::tui::app::App for App {
         if self.help {
             help::render(frame, body, &self.help_topics());
         }
-        // The app-wide keys get exactly their width and a gap before it, so a
-        // narrow terminal cuts off the screen's last keys rather than `q quit`.
-        let global = Line::from(self.global_footer());
-        let gap = if global.width() == 0 { 0 } else { 2 };
-        let [keys, _, app_wide] = Layout::horizontal([
-            Constraint::Min(0),
-            Constraint::Length(gap),
-            Constraint::Length(global.width() as u16),
-        ])
-        .areas(footer);
-        frame.render_widget(self.footer(), keys);
-        frame.render_widget(Paragraph::new(global), app_wide);
+        chrome::render_footer(frame, footer, self.footer(), &self.global_footer());
     }
 }
 

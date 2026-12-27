@@ -203,7 +203,7 @@ mod tests {
         let err = db.delete_field(db.field_id("Salary")).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "Salary is used by a paycheck; archive it with x instead"
+            "Salary is used by a paycheck; archive it with c instead"
         );
         assert_eq!(db.fields().unwrap()[0].name, "Salary");
     }

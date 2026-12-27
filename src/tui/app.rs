@@ -1,12 +1,13 @@
 //! `App`: which screen is showing, the status line, and where each key goes.
 
+use super::cursor::{Scroll, scroll_key};
 use super::fields::{self, FieldsView};
 use super::form::{self, FieldForm, Outcome, PaycheckForm};
 use super::help::{self, Entry};
 use super::sheet::{self, SheetView};
 use super::text::is_bare;
 use crate::calc;
-use crate::db::{Db, Field, FieldId, Paycheck, PaycheckId};
+use crate::db::{Db, FieldId, Paycheck, PaycheckId};
 use anyhow::Result;
 use chrono::{Datelike, NaiveDate};
 use jluszcz_finance_utils::tui::is_yes;
@@ -14,12 +15,26 @@ use jluszcz_finance_utils::tui::status::StatusLine;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Paragraph, Tabs};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum Screen {
     Sheet,
     Fields,
+}
+
+impl Screen {
+    /// In tab order, which is declaration order: `render` selects the tab by
+    /// the screen's discriminant.
+    const ALL: [Screen; 2] = [Screen::Sheet, Screen::Fields];
+
+    /// The tab's text, led by the key that opens the screen.
+    fn tab_label(self) -> &'static str {
+        match self {
+            Screen::Sheet => "1 Sheet",
+            Screen::Fields => "2 Fields",
+        }
+    }
 }
 
 pub(super) enum Modal {
@@ -40,7 +55,6 @@ pub(super) struct App {
     pub(super) modal: Option<Modal>,
     pub(super) status: StatusLine,
     quit: bool,
-    pub(super) fields: Vec<Field>,
     /// Every paycheck, oldest first.
     pub(super) paychecks: Vec<Paycheck>,
 }
@@ -55,12 +69,11 @@ impl App {
             today,
             screen: Screen::Sheet,
             sheet: SheetView::new(year, 0),
-            fields_view: FieldsView::default(),
+            fields_view: FieldsView::new(fields),
             help: false,
             modal: None,
             status: StatusLine::default(),
             quit: false,
-            fields,
             paychecks,
         };
         app.select_last_in_year();
@@ -125,12 +138,13 @@ impl App {
             KeyCode::Char('[') => self.show_year(self.sheet.year - 1),
             KeyCode::Char(']') => self.show_year(self.sheet.year + 1),
             KeyCode::Char('a') => {
-                let form = PaycheckForm::add(&self.fields, self.paychecks.last(), self.today);
+                let form =
+                    PaycheckForm::add(&self.fields_view.rows, self.paychecks.last(), self.today);
                 self.modal = Some(Modal::Paycheck(form));
             }
             KeyCode::Char('e') => {
                 if let Some(p) = self.selected_paycheck() {
-                    let form = PaycheckForm::edit(&self.fields, p, self.today);
+                    let form = PaycheckForm::edit(&self.fields_view.rows, p, self.today);
                     self.modal = Some(Modal::Paycheck(form));
                 }
             }
@@ -184,14 +198,13 @@ impl App {
             Modal::DeleteField(id) => {
                 if is_yes(key) {
                     let name = self
-                        .fields
+                        .fields_view
+                        .rows
                         .iter()
                         .find(|f| f.id == id)
                         .map(|f| f.name.clone());
                     self.db.delete_field(id)?;
                     self.reload()?;
-                    let last = self.fields.len().saturating_sub(1);
-                    self.fields_view.selected = self.fields_view.selected.min(last);
                     if let Some(name) = name {
                         self.info(format!("Deleted {name}"));
                     }
@@ -222,22 +235,20 @@ impl App {
     }
 
     fn fields_key(&mut self, key: KeyEvent) -> Result<()> {
-        let last = self.fields.len().saturating_sub(1);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
             KeyCode::Up if shift => self.move_field(true)?,
             KeyCode::Down if shift => self.move_field(false)?,
-            KeyCode::Up => self.fields_view.selected = self.fields_view.selected.saturating_sub(1),
-            KeyCode::Down => self.fields_view.selected = (self.fields_view.selected + 1).min(last),
+            code if scroll_key(&mut self.fields_view, code) => {}
             KeyCode::Char('a') => self.modal = Some(Modal::Field(FieldForm::add())),
             KeyCode::Char('e') => {
-                if let Some(f) = self.selected_field() {
+                if let Some(f) = self.fields_view.selected() {
                     let form = FieldForm::edit(f);
                     self.modal = Some(Modal::Field(form));
                 }
             }
-            KeyCode::Char('x') => {
-                if let Some(f) = self.selected_field() {
+            KeyCode::Char('c') => {
+                if let Some(f) = self.fields_view.selected() {
                     let (id, archived, name) = (f.id, f.archived, f.name.clone());
                     self.db.set_archived(id, !archived)?;
                     self.reload()?;
@@ -246,7 +257,7 @@ impl App {
                 }
             }
             KeyCode::Char('d') => {
-                if let Some(f) = self.selected_field() {
+                if let Some(f) = self.fields_view.selected() {
                     let (id, name) = (f.id, f.name.clone());
                     self.db.ensure_deletable(id)?;
                     self.modal = Some(Modal::DeleteField(id));
@@ -258,18 +269,14 @@ impl App {
         Ok(())
     }
 
-    fn selected_field(&self) -> Option<&Field> {
-        self.fields.get(self.fields_view.selected)
-    }
-
     fn select_field(&mut self, id: FieldId) {
-        if let Some(i) = self.fields.iter().position(|f| f.id == id) {
-            self.fields_view.selected = i;
+        if let Some(i) = self.fields_view.rows.iter().position(|f| f.id == id) {
+            self.fields_view.cursor.select(i);
         }
     }
 
     fn move_field(&mut self, up: bool) -> Result<()> {
-        if let Some(id) = self.selected_field().map(|f| f.id) {
+        if let Some(id) = self.fields_view.selected().map(|f| f.id) {
             self.db.move_field(id, up)?;
             self.reload()?;
             self.select_field(id);
@@ -287,13 +294,14 @@ impl App {
         };
         self.reload()?;
         self.select_field(id);
-        let name = self.fields[self.fields_view.selected].name.clone();
-        self.info(format!("Saved {name}"));
+        if let Some(name) = self.fields_view.selected().map(|f| f.name.clone()) {
+            self.info(format!("Saved {name}"));
+        }
         Ok(())
     }
 
     fn reload(&mut self) -> Result<()> {
-        self.fields = self.db.fields()?;
+        self.fields_view.load(self.db.fields()?);
         self.paychecks = self.db.paychecks()?;
         Ok(())
     }
@@ -319,31 +327,41 @@ impl App {
         self.select_last_in_year();
     }
 
-    /// The year the Sheet shows. Fields belong to no year, so their border
-    /// is bare.
+    /// The year the Sheet shows, or the screen's name where no year applies.
     fn title(&self) -> String {
         match self.screen {
             Screen::Sheet => format!(" {} ", self.sheet.year),
-            Screen::Fields => String::new(),
+            Screen::Fields => " Fields ".to_string(),
         }
     }
 
+    /// The status line, or the keys of whatever is taking them.
     fn footer(&self) -> Paragraph<'static> {
         self.status
             .paragraph()
-            .unwrap_or_else(|| Paragraph::new(help::footer(&self.footer_tables())))
+            .unwrap_or_else(|| Paragraph::new(help::footer(&[self.footer_table()])))
     }
 
-    fn footer_tables(&self) -> Vec<&'static [Entry]> {
+    /// The app-wide keys for the footer's right edge; empty where they do not
+    /// answer, and while a status message has the line.
+    fn global_footer(&self) -> String {
+        if self.status.message().is_none() && !self.help && self.modal.is_none() {
+            help::footer(&[help::GLOBAL])
+        } else {
+            String::new()
+        }
+    }
+
+    fn footer_table(&self) -> &'static [Entry] {
         if self.help {
-            return vec![help::HELP];
+            return help::HELP;
         }
         match (&self.modal, self.screen) {
-            (Some(Modal::Paycheck(_)), _) => vec![help::PAYCHECK_FORM],
-            (Some(Modal::Field(_)), _) => vec![help::FIELD_FORM],
-            (Some(Modal::DeletePaycheck(_) | Modal::DeleteField(_)), _) => vec![help::CONFIRM],
-            (None, Screen::Sheet) => vec![help::SHEET, help::GLOBAL],
-            (None, Screen::Fields) => vec![help::FIELDS, help::GLOBAL],
+            (Some(Modal::Paycheck(_)), _) => help::PAYCHECK_FORM,
+            (Some(Modal::Field(_)), _) => help::FIELD_FORM,
+            (Some(Modal::DeletePaycheck(_) | Modal::DeleteField(_)), _) => help::CONFIRM,
+            (None, Screen::Sheet) => help::SHEET,
+            (None, Screen::Fields) => help::FIELDS,
         }
     }
 
@@ -386,17 +404,30 @@ impl jluszcz_finance_utils::tui::app::App for App {
     }
 
     fn render(&mut self, frame: &mut Frame) {
-        let [body, footer] =
-            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(frame.area());
+        let [tab_area, body, footer] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
+        frame.render_widget(
+            Tabs::new(Screen::ALL.map(Screen::tab_label))
+                .select(self.screen as usize)
+                .divider("│"),
+            tab_area,
+        );
         let block = Block::bordered().title(self.title());
         let inner = block.inner(body);
         frame.render_widget(block, body);
         match self.screen {
             Screen::Sheet => {
-                let data = calc::sheet(self.sheet.year, &self.fields, &self.paychecks);
+                let data = calc::sheet(self.sheet.year, &self.fields_view.rows, &self.paychecks);
                 sheet::render(frame, inner, &mut self.sheet, &data);
             }
-            Screen::Fields => fields::render(frame, inner, &self.fields_view, &self.fields),
+            Screen::Fields => {
+                let viewport = fields::render(frame, inner, &self.fields_view);
+                self.fields_view.record_viewport(viewport);
+            }
         }
         match &self.modal {
             Some(Modal::Paycheck(form)) => form::render_paycheck(frame, body, form),
@@ -406,7 +437,18 @@ impl jluszcz_finance_utils::tui::app::App for App {
         if self.help {
             help::render(frame, body, &self.help_topics());
         }
-        frame.render_widget(self.footer(), footer);
+        // The app-wide keys get exactly their width and a gap before it, so a
+        // narrow terminal cuts off the screen's last keys rather than `q quit`.
+        let global = self.global_footer();
+        let gap = if global.is_empty() { 0 } else { 2 };
+        let [keys, _, app_wide] = Layout::horizontal([
+            Constraint::Min(0),
+            Constraint::Length(gap),
+            Constraint::Length(global.chars().count() as u16),
+        ])
+        .areas(footer);
+        frame.render_widget(self.footer(), keys);
+        frame.render_widget(Paragraph::new(global), app_wide);
     }
 }
 
@@ -416,7 +458,8 @@ mod tests {
     use crate::db::Kind;
     use crate::money::Cents;
     use crate::tui::test_support::{
-        STUB, app_with, ctrl, day, inside, key, press, screen, shift, type_text,
+        STUB, app_with, buffer_text, ctrl, day, draw_buffer, inside, key, press, screen, shift,
+        type_text,
     };
     use jluszcz_finance_utils::tui::app::App as _;
     use jluszcz_finance_utils::tui::status;
@@ -581,30 +624,78 @@ mod tests {
     }
 
     #[test]
-    fn the_border_shows_the_sheets_year_and_is_bare_on_fields() {
+    fn the_border_shows_the_sheets_year_or_the_fields_name() {
         let mut app = standard();
         let text = screen(&mut app, 80, 30);
-        assert!(text.starts_with("┌ 2026 ─"), "{text}");
+        assert!(text.contains("\n┌ 2026 ─"), "{text}");
         press(&mut app, KeyCode::Char('['));
-        assert!(screen(&mut app, 80, 30).starts_with("┌ 2025 ─"));
+        assert!(screen(&mut app, 80, 30).contains("\n┌ 2025 ─"));
         press(&mut app, KeyCode::Char('2'));
-        assert!(screen(&mut app, 80, 30).starts_with("┌──"));
+        assert!(screen(&mut app, 80, 30).contains("\n┌ Fields ─"));
     }
 
     #[test]
     fn the_footer_is_built_from_the_screens_help_table() {
         let mut app = standard();
         let text = screen(&mut app, 120, 30);
-        assert_eq!(
-            text.lines().last().unwrap(),
-            help::footer(&[help::SHEET, help::GLOBAL])
+        let footer = text.lines().last().unwrap();
+        assert!(
+            footer.starts_with(&help::footer(&[help::SHEET])),
+            "{footer}"
         );
+        assert!(footer.ends_with(&help::footer(&[help::GLOBAL])), "{footer}");
         press(&mut app, KeyCode::Char('2'));
         let text = screen(&mut app, 120, 30);
-        assert_eq!(
-            text.lines().last().unwrap(),
-            help::footer(&[help::FIELDS, help::GLOBAL])
+        let footer = text.lines().last().unwrap();
+        assert!(
+            footer.starts_with(&help::footer(&[help::FIELDS])),
+            "{footer}"
         );
+        assert!(footer.ends_with(&help::footer(&[help::GLOBAL])), "{footer}");
+    }
+
+    #[test]
+    fn the_tab_bar_names_each_screen_and_marks_the_open_one() {
+        use ratatui::style::Modifier;
+        let mut app = standard();
+        for (code, open, other) in [('1', 1, 11), ('2', 11, 1)] {
+            press(&mut app, KeyCode::Char(code));
+            let buffer = draw_buffer(80, 30, |f| app.render(f));
+            assert!(buffer_text(&buffer).starts_with(" 1 Sheet │ 2 Fields"));
+            assert!(buffer[(open, 0)].modifier.contains(Modifier::REVERSED));
+            assert!(!buffer[(other, 0)].modifier.contains(Modifier::REVERSED));
+        }
+    }
+
+    #[test]
+    fn a_narrow_footer_keeps_the_app_wide_keys() {
+        let mut app = standard();
+        let text = screen(&mut app, 60, 30);
+        assert!(text.ends_with("1-2 screens · ? help · q quit"), "{text}");
+    }
+
+    #[test]
+    fn the_app_wide_keys_leave_the_footer_while_a_form_is_open() {
+        let mut app = standard();
+        press(&mut app, KeyCode::Char('a'));
+        assert!(!screen(&mut app, 120, 30).contains("q quit"));
+    }
+
+    #[test]
+    fn home_end_and_the_page_keys_move_the_fields_selection() {
+        let mut app = standard();
+        press(&mut app, KeyCode::Char('2'));
+        // Eight rows tall, the list has room for three fields.
+        screen(&mut app, 80, 8);
+        press(&mut app, KeyCode::PageDown);
+        assert_eq!(app.fields_view.selected_index(), 3);
+        press(&mut app, KeyCode::PageUp);
+        assert_eq!(app.fields_view.selected_index(), 0);
+        press(&mut app, KeyCode::End);
+        assert_eq!(app.fields_view.selected_index(), 9);
+        assert!(screen(&mut app, 80, 8).contains("401K (Roth)"));
+        press(&mut app, KeyCode::Home);
+        assert_eq!(app.fields_view.selected_index(), 0);
     }
 
     #[test]
@@ -613,9 +704,9 @@ mod tests {
         press(&mut app, KeyCode::Char('2'));
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Down);
-        assert_eq!(app.fields_view.selected, 2);
+        assert_eq!(app.fields_view.selected_index(), 2);
         press(&mut app, KeyCode::Up);
-        assert_eq!(app.fields_view.selected, 1);
+        assert_eq!(app.fields_view.selected_index(), 1);
     }
     fn paycheck_form(app: &App) -> &PaycheckForm {
         match &app.modal {
@@ -773,7 +864,11 @@ mod tests {
     }
 
     fn names(app: &App) -> Vec<&str> {
-        app.fields.iter().map(|f| f.name.as_str()).collect()
+        app.fields_view
+            .rows
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect()
     }
 
     #[test]
@@ -787,9 +882,9 @@ mod tests {
         press(&mut app, KeyCode::Left);
         press(&mut app, KeyCode::Enter);
         assert!(app.modal.is_none(), "{:?}", app.status);
-        let bonus = app.fields.last().unwrap();
+        let bonus = app.fields_view.rows.last().unwrap();
         assert_eq!((bonus.name.as_str(), bonus.kind), ("Bonus", Kind::Income));
-        assert_eq!(app.fields_view.selected, 10);
+        assert_eq!(app.fields_view.selected_index(), 10);
         assert_eq!(app.status.message().unwrap().text, "Saved Bonus");
         press(&mut app, KeyCode::Char('1'));
         press(&mut app, KeyCode::Char('a'));
@@ -833,25 +928,25 @@ mod tests {
         press(&mut app, KeyCode::Down);
         app.on_key(shift(KeyCode::Down));
         assert_eq!(names(&app)[1..3], ["Social Security", "Federal Tax"]);
-        assert_eq!(app.fields_view.selected, 2);
+        assert_eq!(app.fields_view.selected_index(), 2);
         app.on_key(shift(KeyCode::Up));
         assert_eq!(names(&app)[1], "Federal Tax");
-        assert_eq!(app.fields_view.selected, 1);
+        assert_eq!(app.fields_view.selected_index(), 1);
     }
 
     #[test]
-    fn x_archives_and_unarchives_the_selected_field() {
+    fn c_archives_and_unarchives_the_selected_field() {
         let mut app = standard();
         press(&mut app, KeyCode::Char('2'));
         for _ in 0..7 {
             press(&mut app, KeyCode::Down);
         }
-        press(&mut app, KeyCode::Char('x'));
-        assert!(app.fields[7].archived);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(app.fields_view.rows[7].archived);
         assert_eq!(app.status.message().unwrap().text, "Archived HSA");
         assert!(screen(&mut app, 80, 30).contains("archived"));
-        press(&mut app, KeyCode::Char('x'));
-        assert!(!app.fields[7].archived);
+        press(&mut app, KeyCode::Char('c'));
+        assert!(!app.fields_view.rows[7].archived);
         assert_eq!(app.status.message().unwrap().text, "Unarchived HSA");
     }
 
@@ -865,7 +960,7 @@ mod tests {
         assert!(status.error);
         assert_eq!(
             status.text,
-            "Salary is used by a paycheck; archive it with x instead"
+            "Salary is used by a paycheck; archive it with c instead"
         );
     }
 
@@ -873,16 +968,16 @@ mod tests {
     fn deleting_an_unused_field_needs_y() {
         let mut app = standard();
         press(&mut app, KeyCode::Char('2'));
-        let last = app.fields.len() - 1;
-        app.fields_view.selected = last;
+        let last = app.fields_view.rows.len() - 1;
+        app.fields_view.cursor.select(last);
         press(&mut app, KeyCode::Char('d'));
         assert_eq!(
             app.status.message().unwrap().text,
             "Delete 401K (Roth)? y to confirm"
         );
         press(&mut app, KeyCode::Char('y'));
-        assert_eq!(app.fields.len(), 9);
-        assert_eq!(app.fields_view.selected, 8);
+        assert_eq!(app.fields_view.rows.len(), 9);
+        assert_eq!(app.fields_view.selected_index(), 8);
         assert_eq!(app.status.message().unwrap().text, "Deleted 401K (Roth)");
     }
 
@@ -896,8 +991,8 @@ mod tests {
             day(2026, 1, 20),
         );
         press(&mut app, KeyCode::Char('2'));
-        app.fields_view.selected = 7;
-        press(&mut app, KeyCode::Char('x'));
+        app.fields_view.cursor.select(7);
+        press(&mut app, KeyCode::Char('c'));
         press(&mut app, KeyCode::Char('1'));
         assert!(
             !inside(&screen(&mut app, 100, 30))

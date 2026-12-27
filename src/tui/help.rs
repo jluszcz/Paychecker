@@ -2,9 +2,11 @@
 //! footer cannot drift from the panel that explains it.
 
 pub(super) use jluszcz_finance_utils::tui::help::Entry;
-use jluszcz_finance_utils::tui::help::footer_items;
 pub(super) use jluszcz_finance_utils::tui::help::render_panel as render;
-pub(super) use jluszcz_finance_utils::tui::help::{closes, opens};
+pub(super) use jluszcz_finance_utils::tui::help::{closes, footer_items, opens};
+
+/// What separates one footer item from the next.
+pub(super) const SEPARATOR: &str = " · ";
 
 /// `Some(word)` puts the key in the footer; `None` keeps it in the panel only.
 const fn entry(key: &'static str, word: Option<&'static str>, detail: &'static str) -> Entry {
@@ -14,9 +16,13 @@ const fn entry(key: &'static str, word: Option<&'static str>, detail: &'static s
     }
 }
 
+/// The app-wide keys, which the footer sets against its right edge.
 pub(super) const GLOBAL: &[Entry] = &[
-    entry("1", Some("sheet"), "Show the Sheet"),
-    entry("2", Some("fields"), "Show the Fields list"),
+    entry(
+        "1-2",
+        Some("screens"),
+        "Show the Sheet (1) or the Fields list (2)",
+    ),
     entry("?", Some("help"), "Open this panel (F1 too)"),
     entry("q", Some("quit"), "Quit"),
 ];
@@ -50,6 +56,8 @@ pub(super) const SHEET: &[Entry] = &[
 
 pub(super) const FIELDS: &[Entry] = &[
     entry("↑/↓", None, "Select a field"),
+    entry("PgUp/PgDn", None, "Move the selection a screenful"),
+    entry("Home/End", None, "Select the first or last field"),
     entry("⇧↑↓", Some("move"), "Move the selected field up or down"),
     entry("a", Some("add"), "Add a field at the end"),
     entry(
@@ -58,7 +66,7 @@ pub(super) const FIELDS: &[Entry] = &[
         "Rename the selected field or change its kind",
     ),
     entry(
-        "x",
+        "c",
         Some("archive"),
         "Archive or unarchive the selected field",
     ),
@@ -102,7 +110,7 @@ pub(super) const HELP: &[Entry] = &[entry(
 )];
 
 pub(super) fn footer(tables: &[&[Entry]]) -> String {
-    footer_items(tables).join("  ")
+    footer_items(tables).join(SEPARATOR)
 }
 
 #[cfg(test)]
@@ -125,8 +133,16 @@ mod tests {
     fn the_footer_joins_the_keys_that_have_a_word() {
         assert_eq!(
             footer(&[SHEET, GLOBAL]),
-            "←/→ paycheck  ⇧←→ page  [ ] year  a add  e edit  d delete  1 sheet  2 fields  ? help  q quit"
+            "←/→ paycheck · ⇧←→ page · [ ] year · a add · e edit · d delete · 1-2 screens · ? help · q quit"
         );
+    }
+
+    #[test]
+    fn every_footer_fits_in_a_hundred_and_twenty_columns() {
+        for table in ALL {
+            let line = footer(&[table, GLOBAL]);
+            assert!(line.chars().count() <= 120, "{line}");
+        }
     }
 
     #[test]

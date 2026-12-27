@@ -6,8 +6,14 @@ use crate::money::Cents;
 use chrono::NaiveDate;
 pub(super) use jluszcz_finance_utils::testing::day;
 pub(super) use jluszcz_finance_utils::tui::testing::{
-    buffer_text, ctrl, draw, draw_buffer, inside, key, press, screen, shift, type_text,
+    buffer_text, ctrl, draw, draw_buffer, key, press, screen, shift, type_text,
 };
+
+/// The rows inside the border of a screen, the tab bar above it dropped.
+pub(super) fn inside(text: &str) -> Vec<String> {
+    let (_tabs, body) = text.split_once('\n').unwrap();
+    jluszcz_finance_utils::tui::testing::inside(body)
+}
 
 /// Invented amounts: a salary and three deductions.
 pub(super) const STUB: &[(&str, i64)] = &[

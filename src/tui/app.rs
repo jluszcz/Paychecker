@@ -15,6 +15,7 @@ use jluszcz_finance_utils::tui::status::StatusLine;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
+use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Tabs};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -342,8 +343,9 @@ impl App {
             .unwrap_or_else(|| Paragraph::new(help::footer(&[self.footer_table()])))
     }
 
-    /// The app-wide keys for the footer's right edge; empty where they do not
-    /// answer, and while a status message has the line.
+    /// The app-wide keys for the footer's right edge; empty while a modal, the
+    /// help panel or a status message has the line. `?` still opens help over a
+    /// modal, whose footer names only the modal's own keys.
     fn global_footer(&self) -> String {
         if self.status.message().is_none() && !self.help && self.modal.is_none() {
             help::footer(&[help::GLOBAL])
@@ -439,12 +441,12 @@ impl jluszcz_finance_utils::tui::app::App for App {
         }
         // The app-wide keys get exactly their width and a gap before it, so a
         // narrow terminal cuts off the screen's last keys rather than `q quit`.
-        let global = self.global_footer();
-        let gap = if global.is_empty() { 0 } else { 2 };
+        let global = Line::from(self.global_footer());
+        let gap = if global.width() == 0 { 0 } else { 2 };
         let [keys, _, app_wide] = Layout::horizontal([
             Constraint::Min(0),
             Constraint::Length(gap),
-            Constraint::Length(global.chars().count() as u16),
+            Constraint::Length(global.width() as u16),
         ])
         .areas(footer);
         frame.render_widget(self.footer(), keys);
@@ -635,26 +637,6 @@ mod tests {
     }
 
     #[test]
-    fn the_footer_is_built_from_the_screens_help_table() {
-        let mut app = standard();
-        let text = screen(&mut app, 120, 30);
-        let footer = text.lines().last().unwrap();
-        assert!(
-            footer.starts_with(&help::footer(&[help::SHEET])),
-            "{footer}"
-        );
-        assert!(footer.ends_with(&help::footer(&[help::GLOBAL])), "{footer}");
-        press(&mut app, KeyCode::Char('2'));
-        let text = screen(&mut app, 120, 30);
-        let footer = text.lines().last().unwrap();
-        assert!(
-            footer.starts_with(&help::footer(&[help::FIELDS])),
-            "{footer}"
-        );
-        assert!(footer.ends_with(&help::footer(&[help::GLOBAL])), "{footer}");
-    }
-
-    #[test]
     fn the_tab_bar_names_each_screen_and_marks_the_open_one() {
         use ratatui::style::Modifier;
         let mut app = standard();
@@ -672,6 +654,26 @@ mod tests {
         let mut app = standard();
         let text = screen(&mut app, 60, 30);
         assert!(text.ends_with("1-2 screens · ? help · q quit"), "{text}");
+    }
+
+    #[test]
+    fn every_footer_is_drawn_whole_at_a_hundred_and_twenty_columns() {
+        for (keys, table) in [
+            ("1", help::SHEET),
+            ("2", help::FIELDS),
+            ("1a", help::PAYCHECK_FORM),
+            ("2a", help::FIELD_FORM),
+            ("1?", help::HELP),
+        ] {
+            let mut app = standard();
+            type_text(&mut app, keys);
+            let text = screen(&mut app, 120, 30);
+            let footer = text.lines().last().unwrap();
+            assert!(footer.starts_with(&help::footer(&[table])), "{footer}");
+            if app.modal.is_none() && !app.help {
+                assert!(footer.ends_with(&help::footer(&[help::GLOBAL])), "{footer}");
+            }
+        }
     }
 
     #[test]

@@ -138,14 +138,6 @@ mod tests {
     }
 
     #[test]
-    fn every_footer_fits_in_a_hundred_and_twenty_columns() {
-        for table in ALL {
-            let line = footer(&[table, GLOBAL]);
-            assert!(line.chars().count() <= 120, "{line}");
-        }
-    }
-
-    #[test]
     fn no_table_names_a_key_twice() {
         for table in ALL {
             assert!(

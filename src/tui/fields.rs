@@ -1,13 +1,13 @@
 //! The Fields screen: every field in `position` order.
 
-use super::cursor::{Cursor, Scroll, Selection, Viewport, viewport_offset};
+use super::cursor::{Cursor, Viewport, table_state};
 use crate::db::Field;
 use jluszcz_finance_utils::impl_scroll;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
-use ratatui::widgets::{Row, Table, TableState};
+use ratatui::widgets::{Row, Table};
 
 #[derive(Debug, Default)]
 pub(super) struct FieldsView {
@@ -68,24 +68,10 @@ pub(super) fn render(frame: &mut Frame, area: Rect, view: &FieldsView) -> Viewpo
     .header(Row::new(["Name", "Kind", ""]).style(Style::new().add_modifier(Modifier::BOLD)))
     .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
 
-    let selected = view.selected_index();
     let height = usize::from(area.height).saturating_sub(1);
-    let offset = viewport_offset(
-        view.cursor.offset(),
-        Selection {
-            context: view.context_row(),
-            selected,
-            tail: view.tail_row(),
-        },
-        view.rows.len(),
-        height,
-    );
-    let mut state = TableState::default().with_offset(offset);
-    if !view.rows.is_empty() {
-        state.select(Some(selected));
-    }
+    let (mut state, viewport) = table_state(view, view.rows.len(), height);
     frame.render_stateful_widget(table, area, &mut state);
-    Viewport { height, offset }
+    viewport
 }
 
 #[cfg(test)]
